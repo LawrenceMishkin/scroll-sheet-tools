@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "scroll-sheet-tools"
+version = "0.1.0"
+description = "Small tools for traced papyrus sheets in Vesuvius Challenge scans: writing-side test, line carrier, flattening, letter-size mark finder, hard-negative patches"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { file = "LICENSE" }
+dependencies = ["numpy>=1.26", "scipy>=1.11", "tifffile>=2023.7", "pillow>=10", "zarr>=3.1.1,<4", "vc-delta3d[zarr]>=0.3.2"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+sheettools = "sheettools.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sheettools"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

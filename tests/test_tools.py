@@ -1,0 +1,115 @@
+"""Offline tests on made-up data: no download, about 20 seconds."""
+import json
+
+import numpy as np
+import pytest
+import scipy.ndimage as nd
+
+from sheettools import carry, flatten, marks, patches, render, side, tifxyz
+from sheettools.volume import Volume
+
+
+def bent_sheet(rows=43, cols=43, radius=900.0, step=20.0):
+    """Part of a cylinder round the z axis; the front (rows down, columns right) looks towards the axis or away."""
+    a = (np.arange(cols) - cols / 2) * step / radius
+    z = 100 + np.arange(rows) * step
+    s = np.stack([np.broadcast_to(1000 + radius * np.sin(a), (rows, cols)), np.broadcast_to(1000 + radius * np.cos(a), (rows, cols)), np.broadcast_to(z[:, None], (rows, cols))], -1)
+    return s.copy()
+
+
+def test_tifxyz_round_trip(tmp_path):
+    s = bent_sheet(8, 9)
+    s[2, 3] = -1
+    tifxyz.write(tmp_path / "a.tifxyz", s)
+    t, step = tifxyz.read(tmp_path / "a.tifxyz")
+    assert step == pytest.approx(20)
+    assert np.allclose(s, t, atol=1e-3)
+    assert not tifxyz.valid(t)[2, 3]
+    assert json.loads((tmp_path / "a.tifxyz" / "meta.json").read_text())["scale"] == [0.05, 0.05]
+
+
+def test_volume_outside_is_zero():
+    v = Volume(np.full((10, 10, 10), 7, np.uint8))
+    b = v.box((-2, 0, 0), (3, 4, 12))
+    assert b.shape == (5, 4, 12) and b[:2].max() == 0 and b[2:, :, :10].min() == 7 and b[..., 10:].max() == 0
+
+
+def test_local_zarr(tmp_path):
+    import zarr
+
+    a = np.random.default_rng(0).integers(0, 255, (20, 21, 22), np.uint8)
+    g = zarr.open_group(str(tmp_path / "v.zarr"), mode="w")
+    g.create_array("0", data=a, chunks=(8, 8, 8))
+    assert np.array_equal(Volume(tmp_path / "v.zarr").box((3, 4, 5), (15, 16, 17)), a[3:15, 4:16, 5:17])
+
+
+def test_front_faces_the_viewer():
+    y, x = np.mgrid[:5, :5] * 20.0
+    n = render.normals(np.stack([x, y, np.full_like(x, 50)], -1))
+    assert np.allclose(n[2, 2], [0, 0, -1])  # x right, y down: z runs away from the viewer
+
+
+def fibre_volume():
+    """A sheet at y = 60 with level ridges on its low-y face and upright ridges on its high-y face."""
+    rng = np.random.default_rng(1)
+    z, y, x = 900, 120, 900
+    v = np.full((z, y, x), 20, np.float32)
+    level = nd.gaussian_filter(rng.normal(size=(z, x)), (2, 40))
+    upright = nd.gaussian_filter(rng.normal(size=(z, x)), (40, 2))
+    for tex, ys in ((level, range(54, 60)), (upright, range(60, 66))):
+        for k in ys:
+            v[:, k] = 150 + 25 * tex / tex.std()
+    return nd.gaussian_filter(v, (0, 0.7, 0)).clip(0, 255).astype(np.uint8)
+
+
+def test_side_finds_level_fibres_and_flips():
+    v = Volume(fibre_volume())
+    r, c = np.mgrid[:43, :43] * 20.0
+    s = np.stack([20 + c, np.full_like(c, 59.5), 20 + r], -1)
+    n = render.normals(s, 0)[5, 5]
+    level_is_front = n[1] < 0  # level ridges lie on the low-y face
+    a = side.test_sheet(s, 20.0, v, 1)
+    b = side.test_sheet(s[:, ::-1], 20.0, v, 1)
+    assert a[0].clear and b[0].clear
+    assert side.verdict(a) == ("front" if level_is_front else "back")
+    assert {side.verdict(a), side.verdict(b)} == {"front", "back"}
+
+
+def test_carry_follows_a_leaning_sheet():
+    z, y, x = np.mgrid[:260, :240, :400].astype(np.float32)
+    centre = 100 + 0.25 * (z - 100) + 12 * np.sin(x / 60)
+    v = sum(np.exp(-((y - centre - o) ** 2) / 8) * h for o, h in ((0, 200), (26, 120), (-24, 150)))
+    xs = np.arange(40, 360, 5.0)
+    zs, p, q = carry.carry(Volume(v.clip(0, 255).astype(np.uint8)), np.c_[xs, 100 + 12 * np.sin(xs / 60)], 100, up=80, down=120)
+    assert zs[0] == 20 and zs[-1] == 220
+    for k in (0, -1):
+        off = p[k][:, 1] - (100 + 0.25 * (zs[k] - 100) + 12 * np.sin(p[k][:, 0] / 60))
+        assert np.percentile(np.abs(off), 90) < 3
+    s = carry.as_sheet(zs, p)
+    assert s.shape[2] == 3 and s[0, 0, 2] == 20 and s[1, 0, 2] == 40
+
+
+def test_flatten_restores_lengths():
+    s = bent_sheet(30, 40)
+    squeezed = s[:, np.unique((np.linspace(0, 1, 34) ** 1.4 * 39).astype(int))]
+    flat, info = flatten.flatten(squeezed)
+    assert info["after"][0] > 0.95 and info["after"][2] < 1.05
+    assert info["after"][2] - info["after"][0] < info["before"][2] - info["before"][0]
+
+
+def test_marks_finds_a_stroke_but_not_a_blob():
+    ink = np.zeros((400, 700), np.float32)
+    ink[150:230, 150:166] = 1  # upright stroke: 3 x 0.6 mm
+    ink[150:166, 150:200] = 1
+    ink[150:230, 450:530] = 1  # square blob: 3 x 3 mm
+    found = marks.find([ink], np.ones(ink.shape, bool), marks.PIXEL)
+    assert len(found) == 1 and abs(found[0].column - 175) < 6
+
+
+def test_patch_is_square_to_the_sheet():
+    v = np.zeros((90, 90, 90), np.uint8)
+    v[:, 45] = 200
+    p = patches.cut(Volume(v), [45, 45, 45], [0, 1, 0], size=32, depth=9)
+    assert p.shape == (9, 32, 32) and p[4].min() == 200 and p[:4].max() == 0
+    down, right, n = patches.frame([0.3, 0.9, 0.2])
+    assert np.allclose(np.cross(down, right), n) and down[2] > 0.9

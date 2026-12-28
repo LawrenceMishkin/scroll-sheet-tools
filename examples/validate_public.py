@@ -1,0 +1,166 @@
+"""Check the line carrier and the writing-side test on published PHerc0139 sheets (needs a good internet connection).
+
+    python examples/validate_public.py --out out --sheets w043 w044 w045
+
+Line carrier: one level line is taken from a published sheet as if it had been drawn by
+hand, carried up and down through the raw scan, and compared with the published sheet at
+the other heights. "Unchanged" is the same line simply copied to those heights.
+
+Writing side: in a rolled scroll the writing faces the axis, so the published geometry
+gives the right answer, and the fibre test, which never sees the axis, is compared with it.
+Every sheet is also tested turned over, because the published ones all face the same way.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import time
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+from scipy.spatial import cKDTree
+
+from sheettools import carry, render, side, tifxyz
+from sheettools.volume import Volume
+
+BUCKET = "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com"
+VOLUME = BUCKET + "/PHerc0139/volumes/20250728140407-9.362um-1.2m-113keV-masked-fast-q1-c64-v0.3.2.vcd3d.zarr"
+
+
+def fetch_sheets(names, folder: Path):
+    """Download the 9.362 um tifxyz of each named sheet."""
+    def listing(prefix, delimiter=""):
+        u = f"{BUCKET}/?list-type=2&max-keys=1000&prefix={prefix}&delimiter={delimiter}"
+        return re.findall(r"<(?:Key|Prefix)>([^<]+)<", urllib.request.urlopen(u, timeout=60).read().decode())
+
+    folders = listing("PHerc0139/segments/", "/")
+    for name in names:
+        home = next(f for f in folders if f"-{name}_" in f)
+        keys = [k for k in listing(home + "mesh/") if "20250728140407-9.362um.tifxyz/" in k]
+        target = folder / f"{name}.tifxyz"
+        target.mkdir(parents=True, exist_ok=True)
+        for k in keys:
+            f = target / k.rsplit("/", 1)[1]
+            if f.name in ("x.tif", "y.tif", "z.tif", "meta.json") and not f.exists():
+                f.write_bytes(urllib.request.urlopen(f"{BUCKET}/{k}", timeout=120).read())
+        yield name, *tifxyz.read(target)
+
+
+def level_line(sheet, z):
+    """x, y where each column of the sheet crosses height z (nan where it does not)."""
+    ok = tifxyz.valid(sheet)
+    h = np.where(ok, sheet[..., 2], np.nan)
+    cross = (h[:-1] - z) * (h[1:] - z) <= 0
+    r = cross.argmax(0)
+    c = np.arange(sheet.shape[1])
+    t = (z - h[r, c]) / (h[r + 1, c] - h[r, c])
+    p = sheet[r, c, :2] * (1 - t)[:, None] + sheet[r + 1, c, :2] * t[:, None]
+    p[~cross.any(0)] = np.nan
+    return p
+
+
+def longest_run(ok):
+    edge = np.flatnonzero(np.diff(np.r_[0, ok.astype(int), 0]))
+    runs = edge.reshape(-1, 2)
+    return runs[(runs[:, 1] - runs[:, 0]).argmax()] if len(runs) else (0, 0)
+
+
+def distance(points, line):
+    dense = np.concatenate([line[:-1] + (line[1:] - line[:-1]) * t for t in np.linspace(0, 1, 20)[:-1]])
+    return cKDTree(dense).query(points)[0]
+
+
+def check_carry(vol, sheet, step, reach, length, at=0.5):
+    ok = tifxyz.valid(sheet)
+    z0 = int(np.quantile(sheet[ok][:, 2], at))
+    heights = np.arange(-reach, reach + 1, 50)
+    truth = {d: level_line(sheet, z0 + d) for d in heights}
+    a, b = longest_run(np.all([np.isfinite(t).all(-1) for t in truth.values()], 0))
+    n = int(length / step)
+    if b - a < n + 20:
+        return None
+    a = (a + b - n) // 2
+    zs, p, q = carry.carry(vol, truth[0][a : a + n], z0, reach, reach)
+    rows = []
+    for d in heights[heights != 0]:
+        k = int(np.flatnonzero(zs == z0 + d)[0]) if (zs == z0 + d).any() else int(np.abs(zs - z0 - d).argmin())
+        line = level_line(sheet, zs[k])[a - 10 : a + n + 10]
+        line = line[np.isfinite(line).all(-1)]
+        rows.append((int(d), distance(p[k], line), distance(p[zs == z0][0], line)))
+    return z0, zs, p, rows, truth, (a, n)
+
+
+def picture(vol, p, zs, k, drawn, truth, path, size=360, zoom=3):
+    """Raw level slice with the carried line (red), the unchanged line (blue) and the published sheet (green)."""
+    c = p[k][len(p[k]) // 2].astype(int)
+    lo = c - size // 2
+    a = vol.box((zs[k], lo[1], lo[0]), (zs[k] + 1, lo[1] + size, lo[0] + size))[0]
+    im = Image.fromarray(a).convert("RGB").resize((size * zoom, size * zoom), Image.LANCZOS)
+    both = Image.new("RGB", (2 * size * zoom + 8, size * zoom), (255, 255, 255))
+    both.paste(im, (0, 0))
+    d = ImageDraw.Draw(im)
+    for line, colour, w in ((truth[np.isfinite(truth).all(-1)], (70, 255, 90), 7), (drawn, (80, 140, 255), 3), (p[k], (255, 60, 50), 3)):
+        q = (line - lo) * zoom
+        q = q[(q > -200).all(-1) & (q < size * zoom + 200).all(-1)]
+        d.line([tuple(v) for v in q], fill=colour, width=w)
+    both.paste(im, (size * zoom + 8, 0))
+    both.save(path)
+
+
+def check_side(vol, sheet, step, windows):
+    ok = tifxyz.valid(sheet)
+    out = []
+    for w in side.test_sheet(sheet, step, vol, windows):
+        if not w.clear:
+            continue
+        s = tifxyz.resample(sheet, step, 20.0)
+        g = s[w.row : w.row + side.WINDOW, w.column : w.column + side.WINDOW]
+        v = tifxyz.valid(g)
+        n = render.normals(render.fill(g, v), 1.0)[v].mean(0)
+        near = ok & (np.abs(sheet[..., 2] - w.z) < 100)
+        ring = sheet[near][:, :2]
+        axis = (ring.min(0) + ring.max(0)) / 2  # middle of this winding at this height
+        inward = float((n[:2] * (axis - g[v].mean(0)[:2])).sum()) > 0
+        out.append((w, (w.difference > 0) == inward))
+    return out
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("--sheets", nargs="+", default=["w043", "w044", "w045"])
+    a.add_argument("--out", type=Path, default=Path("out"))
+    a.add_argument("--reach", type=int, default=200, help="voxels up and down")
+    a.add_argument("--length", type=int, default=1200, help="length of the line in voxels")
+    a.add_argument("--windows", type=int, default=4)
+    a.add_argument("--only", choices=["carry", "side"])
+    a = a.parse_args()
+    a.out.mkdir(parents=True, exist_ok=True)
+    vol = Volume(VOLUME, threads=32)
+    results = {}
+    for name, sheet, step in fetch_sheets(a.sheets, a.out / "sheets"):
+        r = results[name] = {}
+        if a.only != "side":
+            t = time.time()
+            c = check_carry(vol, sheet, step, a.reach, a.length)
+            if c is None:
+                print(name, "carry: no unbroken stretch long enough")
+            else:
+                z0, zs, p, rows, truth, (first, n) = c
+                r["carry"] = [dict(height=d, carried_within_8=float((e < 8).mean()), unchanged_within_8=float((u < 8).mean()), carried_median=float(np.median(e)), unchanged_median=float(np.median(u))) for d, e, u in rows]
+                for q in r["carry"]:
+                    print(f"{name} carry {q['height']:+5d}: within 8 voxels {q['carried_within_8']:.0%} (unchanged line {q['unchanged_within_8']:.0%}), median distance {q['carried_median']:.1f} ({q['unchanged_median']:.1f})")
+                k = len(zs) - 1
+                picture(vol, p, zs, k, truth[0][first : first + n], level_line(sheet, zs[k]), a.out / f"{name}_carried.png")
+                print(f"{name} carry: line at z {z0}, {time.time() - t:.0f} s with download", flush=True)
+        if a.only != "carry":
+            s = check_side(vol, sheet, step, a.windows) + check_side(vol, sheet[:, ::-1], step, a.windows)
+            r["side"] = [dict(**w.as_dict(), right=bool(g)) for w, g in s]
+            print(f"{name} writing side: {sum(g for _, g in s)} of {len(s)} clear windows right (half of them turned over)", flush=True)
+    (a.out / "results.json").write_text(json.dumps(results, indent=1), encoding="utf8")
+
+
+if __name__ == "__main__":
+    main()
