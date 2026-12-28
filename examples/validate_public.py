@@ -16,7 +16,6 @@ import argparse
 import json
 import re
 import time
-import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +23,7 @@ from PIL import Image, ImageDraw
 from scipy.spatial import cKDTree
 
 from sheettools import carry, render, side, tifxyz
-from sheettools.volume import Volume
+from sheettools.volume import Volume, fetch
 
 BUCKET = "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com"
 VOLUME = BUCKET + "/PHerc0139/volumes/20250728140407-9.362um-1.2m-113keV-masked-fast-q1-c64-v0.3.2.vcd3d.zarr"
@@ -34,7 +33,7 @@ def fetch_sheets(names, folder: Path):
     """Download the 9.362 um tifxyz of each named sheet."""
     def listing(prefix, delimiter=""):
         u = f"{BUCKET}/?list-type=2&max-keys=1000&prefix={prefix}&delimiter={delimiter}"
-        return re.findall(r"<(?:Key|Prefix)>([^<]+)<", urllib.request.urlopen(u, timeout=60).read().decode())
+        return re.findall(r"<(?:Key|Prefix)>([^<]+)<", fetch(u).decode())
 
     folders = listing("PHerc0139/segments/", "/")
     for name in names:
@@ -45,7 +44,7 @@ def fetch_sheets(names, folder: Path):
         for k in keys:
             f = target / k.rsplit("/", 1)[1]
             if f.name in ("x.tif", "y.tif", "z.tif", "meta.json") and not f.exists():
-                f.write_bytes(urllib.request.urlopen(f"{BUCKET}/{k}", timeout=120).read())
+                f.write_bytes(fetch(f"{BUCKET}/{k}"))
         yield name, *tifxyz.read(target)
 
 

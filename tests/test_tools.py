@@ -43,6 +43,26 @@ def test_local_zarr(tmp_path):
     assert np.array_equal(Volume(tmp_path / "v.zarr").box((3, 4, 5), (15, 16, 17)), a[3:15, 4:16, 5:17])
 
 
+def test_download_is_tried_again_after_a_dropped_connection(monkeypatch):
+    import http.client
+    import io
+    import ssl
+
+    from sheettools import volume
+
+    answers = [ssl.SSLWantReadError("dropped"), http.client.IncompleteRead(b"x"), io.BytesIO(b"whole")]
+
+    def urlopen(*_, **__):
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    monkeypatch.setattr(volume.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(volume.time, "sleep", lambda _: None)
+    assert volume.fetch("https://example.org/a") == b"whole"
+
+
 def test_front_faces_the_viewer():
     y, x = np.mgrid[:5, :5] * 20.0
     n = render.normals(np.stack([x, y, np.full_like(x, 50)], -1))

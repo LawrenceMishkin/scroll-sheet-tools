@@ -5,6 +5,7 @@ with vc-delta3d (the codec registers itself with zarr when it is installed).
 """
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import urllib.error
@@ -17,7 +18,7 @@ import numpy as np
 AGENT = {"User-Agent": "scroll-sheet-tools"}
 
 
-def _get(url: str, span: tuple[int, int] | None = None, tries: int = 5) -> bytes | None:
+def fetch(url: str, span: tuple[int, int] | None = None, tries: int = 6) -> bytes | None:
     """GET, optionally a byte range. None if the object does not exist (an empty part of the scan)."""
     head = dict(AGENT)
     if span:
@@ -30,7 +31,7 @@ def _get(url: str, span: tuple[int, int] | None = None, tries: int = 5) -> bytes
             if e.code in (403, 404):
                 return None
             err: Exception = e
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except (OSError, http.client.HTTPException) as e:  # dropped or half-finished download
             err = e
         time.sleep(1.5 * (k + 1))
     raise OSError(f"could not read {url}: {err}")
@@ -41,7 +42,7 @@ class _RemoteSharded:
 
     def __init__(self, url: str, threads: int):
         self.url = url.rstrip("/")
-        raw = _get(self.url + "/zarr.json")
+        raw = fetch(self.url + "/zarr.json")
         if raw is None:
             raise FileNotFoundError(self.url + "/zarr.json")
         meta = json.loads(raw)
@@ -73,7 +74,7 @@ class _RemoteSharded:
     def _shard(self, k):
         if k not in self._index:
             n = int(np.prod(self.per)) * 16 + 4
-            raw = _get(f"{self.url}/{self.key(k)}", (-n, 0))
+            raw = fetch(f"{self.url}/{self.key(k)}", (-n, 0))
             self._index[k] = None if raw is None else np.frombuffer(raw[:-4], "<u8").reshape(*self.per, 2)
         return self._index[k]
 
@@ -85,7 +86,7 @@ class _RemoteSharded:
         start, size = (int(v) for v in index[tuple(a % b for a, b in zip(c, self.per))])
         if start == 2**64 - 1:
             return None
-        return self._probe(_get(f"{self.url}/{self.key(k)}", (start, start + size - 1)))
+        return self._probe(fetch(f"{self.url}/{self.key(k)}", (start, start + size - 1)))
 
     def __getitem__(self, box):
         lo = np.array([s.start for s in box])
