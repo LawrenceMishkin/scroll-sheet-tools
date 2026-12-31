@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -62,7 +63,9 @@ def fetch_sheets(scroll, names, folder: Path):
         for k in keys:
             f = target / k.rsplit("/", 1)[1]
             if f.name in ("x.tif", "y.tif", "z.tif", "meta.json") and not f.exists():
-                f.write_bytes(fetch(f"{BUCKET}/{k}"))
+                half = f.with_suffix(f".{os.getpid()}.part")  # several parts may run side by side
+                half.write_bytes(fetch(f"{BUCKET}/{k}"))
+                half.replace(f)
         yield name, *tifxyz.read(target)
 
 

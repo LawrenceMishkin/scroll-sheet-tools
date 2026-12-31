@@ -73,6 +73,48 @@ Every single result is in [`examples/line_carrier_results.csv`](examples/line_ca
 
 ![the same test on four scrolls](examples/four_scrolls.jpg)
 
+**Slide check.** A trace can cross the papyrus layers at an angle of one or two degrees. Every step looks right, yet 2000 voxels
+further on it lies on another sheet. A common test is to carry the line back and see whether it closes. That is not enough.
+One line per published sheet (22 sheets of PHerc0139 and PHerc0814), carried in steps of 100 voxels and checked backwards after every step:
+
+| carried | on the right sheet | of the points that closed, on the right sheet | closed |
+|---|---|---|---|
+| 200 voxels (1.9 mm) | 85 % | 86 % | 93 % |
+| 400 voxels (3.7 mm) | 74 % | 75 % | 86 % |
+| 600 voxels (5.6 mm) | 66 % | 70 % | 80 % |
+| 800 voxels (7.5 mm) | 59 % | 62 % | 69 % |
+
+(On one sheet every point closed and 38 % were on the right sheet after 200 voxels.) `sheettools slide` uses a different sign: along a sheet that keeps to its layer,
+all layers above and below run level in the straightened cut.
+
+![a published sheet, the same sheet made to slide, and after the repair](examples/slide_check.jpg)
+
+Test: a window of 800 x 2400 voxels from every published sheet that has one, as it is and after making it slide by 45 voxels
+(two to three layers) in either direction. Only the first 200 voxels were given as trusted. The plan was written down before the run;
+an earlier version of the method had been tried on single rows of 14 of the PHerc0139 and PHerc0814 sheets.
+
+| scroll | sheets | as published: height seen at the far end, median (90 %) | made to slide: height seen | slide found with a limit of 12 voxels, false alarms | within 8 voxels before repair | after repair |
+|---|---|---|---|---|---|---|
+| PHerc0139 | 38 | 2 (6) | 23 | 70 of 76, 1 of 38 | 18 % | 84 % |
+| PHerc0814 | 10 | 2 (5) | 21 | 19 of 20, 0 of 10 | 18 % | 77 % |
+| PHerc0009B | 17 | 7 (21) | 18 | 23 of 34, 4 of 17 | 18 % | 46 % |
+| PHerc0841 | 3 | 10 (15) | 23 | 5 of 6, 1 of 3 | 18 % | 52 % |
+
+(8 voxels are about 75 um. The height is shown as about half of the true slide, which is why the repair works in three rounds.
+Ten more sheets had no unbroken window.)
+
+- On PHerc0139 and PHerc0814 it finds 89 of 96 slides with one false alarm on 48 sheets. On PHerc0009B and PHerc0841, where long
+  stretches are pressed solid, it misses a third to a sixth of them and the repair often ends on the wrong layer.
+- **Test first, repair only after an alarm.** On published sheets that needed no repair, the repair moved 28 of 68 so far
+  that less than 80 % of the points stayed within 8 voxels (6 of 38 on PHerc0139, 15 of 17 on PHerc0009B).
+- In all 68 sheets the three versions came out in the right order, so comparing two traces of the same place is the safest use.
+- At least one alarm on a published sheet was right: PHerc0009B 20250919123506 leaves the papyrus and follows a smooth wall outside it.
+
+![a published sheet that leaves the papyrus](examples/slide_alarm.jpg)
+
+Every result: [`examples/slide_check_results.csv`](examples/slide_check_results.csv), [`examples/long_carry_results.csv`](examples/long_carry_results.csv);
+scripts: `examples/validate_slide.py`, `examples/validate_long_carry.py`.
+
 **Writing side.** The test looks only at fibres, so ink and geometry can serve as independent answers. Windows it calls unclear are left out.
 
 | scroll | the right answer comes from | clear windows right | sheets right |
@@ -96,7 +138,8 @@ The second line repeats the PHerc0814 row of the table; the other rows work the 
 ## Limits
 
 - `carry` can slip to a neighbouring sheet where sheets are torn or pressed together. It reports a match quality, but a
-  good match is no proof. Look at the result on a few slices.
+  good match is no proof, and neither is coming back to the start. Run `slide` and look at the result on a few slices.
+- `slide` measures only relative to a place you trust, and it is weak where sheets are pressed into one solid mass.
 - `side` needs about 8 x 8 mm of fairly flat sheet. It marks unclear windows and leaves them out. Its papyrus level
   (90) fits the 9.4 um, 113 keV volumes; use `--papyrus-level` for others.
 - `flatten` is meant for pieces up to about 20 000 nodes.
