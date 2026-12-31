@@ -49,25 +49,38 @@ sheettools patches data/PHerc0826_back_side_false_marks.csv --surfaces data/PHer
 
 ## How well it works
 
-Measured on published PHerc0139 sheets in the raw 9.362 um scan. The published sheets were not used to tune the line carrier.
+All checks use sheets published by the Vesuvius Challenge as the answer, and the raw scans at 8.6 to 9.4 um.
 
-**Line carrier.** On 11 sheets one level line, 600 to 800 voxels long, was taken from the published sheet as if drawn by hand,
+**Line carrier.** One level line, 600 to 800 voxels long, was taken from a published sheet as if drawn by hand,
 carried up and down, and compared with the published sheet at the new height. "Copied" is the same line without carrying.
+The settings were chosen before on other data and were the same for all scrolls. Points within 8 voxels (about 75 um) of the published sheet:
 
-| distance from the drawn line | points within 8 voxels (75 um), carried | copied | worst single case, carried |
-|---|---|---|---|
-| 50 voxels (0.5 mm) | 98 % | 48 % | 82 % |
-| 100 voxels (0.9 mm) | 95 % | 25 % | 59 % |
-| 150 voxels (1.4 mm) | 88 % | 19 % | 58 % |
-| 200 voxels (1.9 mm), 3 sheets | 87 % | 6 % | 67 % |
+| scroll | sheets | 50 voxels (0.5 mm) away: carried / copied | 100 voxels (0.9 mm) | 150 voxels (1.4 mm) | worst sheet at 100 voxels |
+|---|---|---|---|---|---|
+| PHerc0139 | 11 | 98 % / 48 % | 95 % / 25 % | 88 % / 19 % | 59 % |
+| PHerc0814 | 12 | 96 % / 45 % | 91 % / 28 % | 86 % / 17 % | 61 % |
+| PHerc0009B | 16 | 93 % / 63 % | 87 % / 36 % | 81 % / 23 % | 59 % |
+| PHerc0841 | 3 | 54 % / 27 % | 44 % / 15 % | 46 % / 10 % | 27 % |
 
-**Writing side.** The fibre test was right in all 75 clear windows on 30 sheets (7 more windows were unclear and left out), and in
+For PHerc0814, PHerc0009B and PHerc0841 every published sheet was tried; nine more had no unbroken stretch long enough.
+PHerc0841 is a failure: the papyrus there is torn into loose strands and leans strongly from one height to the next.
+Every single result is in [`examples/line_carrier_results.csv`](examples/line_carrier_results.csv). One example per scroll:
+
+![the same test on four scrolls](examples/four_scrolls.jpg)
+
+**Writing side.** On PHerc0139 the fibre test was right in all 75 clear windows on 30 sheets (7 more windows were unclear and left out), and in
 all 30 windows of the same sheets turned over, where the answer has to change. Its cut-offs had been set earlier on patches of 10 of
 these sheets; on the 20 sheets it had never seen it was right in 47 of 47 and 20 of 20 windows. "Right" means it agrees with the
 geometry: in a roll the writing faces the axis.
 
-Run the same checks yourself with `python examples/validate_public.py --out out` (downloads scan data; choose the sheets with `--sheets`).
-It picks its own lines and windows, so its numbers will differ a little from the table.
+Run the same checks yourself (they download scan data):
+
+```
+python examples/validate_public.py --out out                                  # three sheets of PHerc0139, both checks
+python examples/validate_public.py --out out --scroll PHerc0814 --sheets all --only carry --length 700 --reach 150
+```
+
+The second line repeats the PHerc0814 row of the table. The PHerc0139 row was measured with other lines, so there the script gives slightly different numbers.
 
 ## Limits
 

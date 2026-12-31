@@ -106,7 +106,7 @@ def check_carry(vol, sheet, step, reach, length, at=0.5):
         line = level_line(sheet, zs[k])[a - 10 : a + n + 10]
         line = line[np.isfinite(line).all(-1)]
         rows.append((int(d), distance(p[k], line), distance(p[zs == z0][0], line)))
-    return z0, zs, p, rows, truth, (a, n)
+    return z0, zs, p, rows, truth[0][a : a + n], level_line(sheet, zs[-1])[a : a + n]
 
 
 def picture(vol, p, zs, k, drawn, truth, path, size=360, zoom=3):
@@ -168,12 +168,11 @@ def main():
             if c is None:
                 print(name, "carry: no unbroken stretch long enough")
             else:
-                z0, zs, p, rows, truth, (first, n) = c
+                z0, zs, p, rows, drawn, truth = c
                 r["carry"] = [dict(height=d, carried_within_8=float((e < 8).mean()), unchanged_within_8=float((u < 8).mean()), carried_median=float(np.median(e)), unchanged_median=float(np.median(u))) for d, e, u in rows]
                 for q in r["carry"]:
                     print(f"{name} carry {q['height']:+5d}: within 8 voxels {q['carried_within_8']:.0%} (unchanged line {q['unchanged_within_8']:.0%}), median distance {q['carried_median']:.1f} ({q['unchanged_median']:.1f})")
-                k = len(zs) - 1
-                picture(vol, p, zs, k, truth[0][first : first + n], level_line(sheet, zs[k]), a.out / f"{a.scroll}_{name}_carried.png")
+                picture(vol, p, zs, len(zs) - 1, drawn, truth, a.out / f"{a.scroll}_{name}_carried.png")
                 print(f"{name} carry: line at z {z0}, {time.time() - t:.0f} s with download", flush=True)
         if a.only != "carry":
             s = check_side(vol, sheet, step, a.windows) + check_side(vol, sheet[:, ::-1], step, a.windows)
