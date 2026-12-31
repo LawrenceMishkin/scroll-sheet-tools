@@ -17,7 +17,7 @@ from .volume import Volume
 
 STEP_ALONG = 4.0  # voxels between points of the line
 STEP_Z = 4  # voxels between slices
-ACROSS = np.arange(-18, 18.1, 0.75)
+WINDOW = 18.0  # the profile reaches this many voxels to both sides of the line
 SHIFTS = np.arange(-6, 6.1, 0.75)
 
 
@@ -67,27 +67,28 @@ def _normal(p):
     return np.c_[-g[:, 1], g[:, 0]]
 
 
-def _profile(image, origin, p, n, extra=0):
-    d = np.arange(ACROSS[0] - extra, ACROSS[-1] + extra + 0.1, 0.75)
+def _profile(image, origin, p, n, window, extra=0):
+    k = round((window + extra) / 0.75)
+    d = np.arange(-k, k + 1) * 0.75
     return nd.map_coordinates(image, [p[:, 1, None] + d * n[:, 1, None] - origin[1], p[:, 0, None] + d * n[:, 0, None] - origin[0]], order=1, mode="nearest")
 
 
-def _run(slices, origin, p, keep=0.8, stiffness=0.05):
+def _run(slices, origin, p, window, keep=0.8, stiffness=0.05):
     """Follow p through a list of slices; the first slice is the one the line was drawn on."""
     out, ref, count = [], None, len(p)
     for image in slices:
         a = nd.gaussian_filter(image.astype(np.float32), 0.8)
         n = _normal(p)
         if ref is None:
-            ref = _profile(a, origin, p, n)
+            ref = _profile(a, origin, p, n, window)
             out.append((p.copy(), np.ones(count)))
             continue
-        wide = _profile(a, origin, p, n, 6)
+        wide = _profile(a, origin, p, n, window, 6)
         cost = np.empty((count, len(SHIFTS)))
         t = ref - ref.mean(1, keepdims=True)
         f = lambda q: nd.gaussian_filter1d(q, 4, mode="nearest")  # noqa: E731
         for j in range(len(SHIFTS)):
-            b = wide[:, j : j + len(ACROSS)]
+            b = wide[:, j : j + ref.shape[1]]
             b = b - b.mean(1, keepdims=True)
             cost[:, j] = f((t * b).sum(1)) / np.sqrt(f((t * t).sum(1)) * f((b * b).sum(1)) + 1e-3)
         best = cost.copy()
@@ -105,12 +106,12 @@ def _run(slices, origin, p, keep=0.8, stiffness=0.05):
         p = p + nd.gaussian_filter1d(SHIFTS[path], 2)[:, None] * n
         p, index = _unloop(p)
         p = _even(p, index, count)
-        ref = keep * ref + (1 - keep) * _profile(a, origin, p, _normal(p))
+        ref = keep * ref + (1 - keep) * _profile(a, origin, p, _normal(p), window)
         out.append((p.copy(), quality))
     return out
 
 
-def carry(vol: Volume, line: np.ndarray, z: int, up: int = 200, down: int = 200, margin: int = 150):
+def carry(vol: Volume, line: np.ndarray, z: int, up: int = 200, down: int = 200, margin: int = 150, window: float = WINDOW):
     """Follow `line` (x, y at height z) to z - up and z + down.
 
     Returns heights [H], points [H, N, 2] (x, y) and match quality [H, N] (1 = same profile).
@@ -126,8 +127,8 @@ def carry(vol: Volume, line: np.ndarray, z: int, up: int = 200, down: int = 200,
         slices += [b[i : i + 3].mean(0).astype(np.uint8 if vol.dtype == np.uint8 else np.float32) for i in range(0, b.shape[0] - 2, STEP_Z)]
     k = up // STEP_Z
     start = _even(np.asarray(line, float))
-    above = _run(slices[k::-1], lo, start)
-    below = _run(slices[k:], lo, start)
+    above = _run(slices[k::-1], lo, start, window)
+    below = _run(slices[k:], lo, start, window)
     both = above[::-1] + below[1:]
     return zs, np.stack([b[0] for b in both]), np.stack([b[1] for b in both])
 

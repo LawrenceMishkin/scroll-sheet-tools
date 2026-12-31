@@ -57,12 +57,15 @@ The settings were chosen before on other data and were the same for all scrolls.
 
 | scroll | sheets | 50 voxels (0.5 mm) away: carried / copied | 100 voxels (0.9 mm) | 150 voxels (1.4 mm) | worst sheet at 100 voxels |
 |---|---|---|---|---|---|
-| PHerc0139 | 11 | 98 % / 48 % | 95 % / 25 % | 88 % / 19 % | 59 % |
+| PHerc0139, w040 to w050 | 11 | 95 % / 67 % | 89 % / 48 % | 83 % / 33 % | 76 % |
 | PHerc0814 | 12 | 96 % / 45 % | 91 % / 28 % | 86 % / 17 % | 61 % |
 | PHerc0009B | 16 | 93 % / 63 % | 87 % / 36 % | 81 % / 23 % | 59 % |
 | PHerc0841 | 3 | 54 % / 27 % | 44 % / 15 % | 46 % / 10 % | 27 % |
 
 For PHerc0814, PHerc0009B and PHerc0841 every published sheet was tried; nine more had no unbroken stretch long enough.
+An earlier run on 11 PHerc0139 sheets with lines from another part of the scan gave 98, 95 and 88 %; the row above is the one that the script below repeats.
+The carrier compares 18 voxels of papyrus on both sides of the line (`--window`). 64 voxels was also tried on all 42 sheets and was worse
+on PHerc0139, PHerc0814 and PHerc0009B (at 150 voxels 66, 79 and 73 %), so 18 stays the default.
 PHerc0841 is a failure: the papyrus there is torn into loose strands and leans strongly from one height to the next.
 Every single result is in [`examples/line_carrier_results.csv`](examples/line_carrier_results.csv). One example per scroll:
 
@@ -86,7 +89,7 @@ python examples/validate_public.py --out out                                  # 
 python examples/validate_public.py --out out --scroll PHerc0814 --sheets all --only carry --length 700 --reach 150
 ```
 
-The second line repeats the PHerc0814 row of the table. The PHerc0139 row was measured with other lines, so there the script gives slightly different numbers.
+The second line repeats the PHerc0814 row of the table; the other rows work the same way (for PHerc0139 with `--sheets w040 w041 ... w050`).
 
 ## Limits
 

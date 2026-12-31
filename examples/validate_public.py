@@ -90,7 +90,7 @@ def distance(points, line):
     return cKDTree(dense).query(points)[0]
 
 
-def check_carry(vol, sheet, step, reach, length, at=0.5):
+def check_carry(vol, sheet, step, reach, length, at=0.5, window=carry.WINDOW):
     ok = tifxyz.valid(sheet)
     z = np.where(ok, sheet[..., 2], np.nan)
     if np.nanmean(np.abs(np.diff(z, axis=1))) > np.nanmean(np.abs(np.diff(z, axis=0))):
@@ -103,7 +103,7 @@ def check_carry(vol, sheet, step, reach, length, at=0.5):
     if b - a < n + 20:
         return None
     a = (a + b - n) // 2
-    zs, p, q = carry.carry(vol, truth[0][a : a + n], z0, reach, reach)
+    zs, p, q = carry.carry(vol, truth[0][a : a + n], z0, reach, reach, window=window)
     rows = []
     for d in heights[heights != 0]:
         k = int(np.flatnonzero(zs == z0 + d)[0]) if (zs == z0 + d).any() else int(np.abs(zs - z0 - d).argmin())
@@ -160,6 +160,7 @@ def main():
     a.add_argument("--out", type=Path, default=Path("out"))
     a.add_argument("--reach", type=int, default=200, help="voxels up and down")
     a.add_argument("--length", type=int, default=1200, help="length of the line in voxels")
+    a.add_argument("--window", type=float, default=carry.WINDOW, help="voxels to both sides of the line that the carrier compares")
     a.add_argument("--windows", type=int, default=4)
     a.add_argument("--only", choices=["carry", "side"])
     a = a.parse_args()
@@ -172,7 +173,7 @@ def main():
         r = results[name] = {}
         if a.only != "side":
             t = time.time()
-            c = check_carry(vol, sheet, step, a.reach, a.length)
+            c = check_carry(vol, sheet, step, a.reach, a.length, window=a.window)
             if c is None:
                 print(name, "carry: no unbroken stretch long enough")
             else:
