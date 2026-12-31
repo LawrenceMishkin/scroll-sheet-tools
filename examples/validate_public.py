@@ -1,6 +1,7 @@
-"""Check the line carrier and the writing-side test on published PHerc0139 sheets (needs a good internet connection).
+"""Check the line carrier and the writing-side test on published sheets (needs a good internet connection).
 
     python examples/validate_public.py --out out --sheets w043 w044 w045
+    python examples/validate_public.py --out out --scroll PHerc0814 --only carry --sheets all
 
 Line carrier: one level line is taken from a published sheet as if it had been drawn by
 hand, carried up and down through the raw scan, and compared with the published sheet at
@@ -26,19 +27,32 @@ from sheettools import carry, render, side, tifxyz
 from sheettools.volume import Volume, fetch
 
 BUCKET = "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com"
-VOLUME = BUCKET + "/PHerc0139/volumes/20250728140407-9.362um-1.2m-113keV-masked-fast-q1-c64-v0.3.2.vcd3d.zarr"
+TAIL = "-masked-fast-q1-c64-v0.3.2.vcd3d.zarr"
+SCROLLS = {  # scan and the ending of the published meshes that belong to it
+    "PHerc0139": ("20250728140407-9.362um-1.2m-113keV", "20250728140407-9.362um.tifxyz/"),
+    "PHerc0814": ("20250804134230-9.362um-1.2m-113keV", "20250804134230-9.362um.tifxyz/"),
+    "PHerc0841": ("20250821151531-9.366um-1.2m-113keV", "20250821151531-9.366um.tifxyz/"),
+    "PHerc0009B": ("20250521125136-8.640um-1.2m-116keV", "20250521125136-8.64um.tifxyz/"),
+}
 
 
-def fetch_sheets(names, folder: Path):
-    """Download the 9.362 um tifxyz of each named sheet."""
+def fetch_sheets(scroll, names, folder: Path):
+    """Download the low-resolution tifxyz of each named sheet; "all" = every published sheet of the scroll."""
     def listing(prefix, delimiter=""):
         u = f"{BUCKET}/?list-type=2&max-keys=1000&prefix={prefix}&delimiter={delimiter}"
-        return re.findall(r"<(?:Key|Prefix)>([^<]+)<", fetch(u).decode())
+        return [k for k in re.findall(r"<(?:Key|Prefix)>([^<]+)<", fetch(u).decode()) if k != prefix]
 
-    folders = listing("PHerc0139/segments/", "/")
-    for name in names:
-        home = next(f for f in folders if f"-{name}_" in f)
-        keys = [k for k in listing(home + "mesh/") if "20250728140407-9.362um.tifxyz/" in k]
+    mesh = SCROLLS[scroll][1]
+    folders = listing(f"{scroll}/segments/", "/")
+    if names == ["all"]:
+        homes = {f.split("/")[2]: f for f in folders}
+    else:
+        homes = {n: next(f for f in folders if f"-{n}_" in f or f.split("/")[2].startswith(n)) for n in names}
+    for name, home in homes.items():
+        keys = [k for k in listing(home + "mesh/") if mesh in k]
+        if not keys:
+            continue
+        name = name.split("-")[0] if names == ["all"] else name
         target = folder / f"{name}.tifxyz"
         target.mkdir(parents=True, exist_ok=True)
         for k in keys:
@@ -74,6 +88,9 @@ def distance(points, line):
 
 def check_carry(vol, sheet, step, reach, length, at=0.5):
     ok = tifxyz.valid(sheet)
+    z = np.where(ok, sheet[..., 2], np.nan)
+    if np.nanmean(np.abs(np.diff(z, axis=1))) > np.nanmean(np.abs(np.diff(z, axis=0))):
+        sheet, ok = sheet.transpose(1, 0, 2), ok.T  # this one is stored lying on its side
     z0 = int(np.quantile(sheet[ok][:, 2], at))
     heights = np.arange(-reach, reach + 1, 50)
     truth = {d: level_line(sheet, z0 + d) for d in heights}
@@ -129,7 +146,9 @@ def check_side(vol, sheet, step, windows):
 
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("--sheets", nargs="+", default=["w043", "w044", "w045"])
+    a.add_argument("--scroll", choices=SCROLLS, default="PHerc0139")
+    a.add_argument("--sheets", nargs="+", default=["w043", "w044", "w045"], help="names or time stamps of published sheets, or: all")
+    a.add_argument("--part", type=int, nargs=2, default=(0, 1), metavar=("K", "N"), help="only every N-th sheet, starting with K")
     a.add_argument("--out", type=Path, default=Path("out"))
     a.add_argument("--reach", type=int, default=200, help="voxels up and down")
     a.add_argument("--length", type=int, default=1200, help="length of the line in voxels")
@@ -137,9 +156,11 @@ def main():
     a.add_argument("--only", choices=["carry", "side"])
     a = a.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
-    vol = Volume(VOLUME, threads=32)
+    vol = Volume(f"{BUCKET}/{a.scroll}/volumes/{SCROLLS[a.scroll][0]}{TAIL}", threads=32)
     results = {}
-    for name, sheet, step in fetch_sheets(a.sheets, a.out / "sheets"):
+    for i, (name, sheet, step) in enumerate(fetch_sheets(a.scroll, a.sheets, a.out / "sheets")):
+        if i % a.part[1] != a.part[0]:
+            continue
         r = results[name] = {}
         if a.only != "side":
             t = time.time()
@@ -152,13 +173,13 @@ def main():
                 for q in r["carry"]:
                     print(f"{name} carry {q['height']:+5d}: within 8 voxels {q['carried_within_8']:.0%} (unchanged line {q['unchanged_within_8']:.0%}), median distance {q['carried_median']:.1f} ({q['unchanged_median']:.1f})")
                 k = len(zs) - 1
-                picture(vol, p, zs, k, truth[0][first : first + n], level_line(sheet, zs[k]), a.out / f"{name}_carried.png")
+                picture(vol, p, zs, k, truth[0][first : first + n], level_line(sheet, zs[k]), a.out / f"{a.scroll}_{name}_carried.png")
                 print(f"{name} carry: line at z {z0}, {time.time() - t:.0f} s with download", flush=True)
         if a.only != "carry":
             s = check_side(vol, sheet, step, a.windows) + check_side(vol, sheet[:, ::-1], step, a.windows)
             r["side"] = [dict(**w.as_dict(), right=bool(g)) for w, g in s]
             print(f"{name} writing side: {sum(g for _, g in s)} of {len(s)} clear windows right (half of them turned over)", flush=True)
-    (a.out / "results.json").write_text(json.dumps(results, indent=1), encoding="utf8")
+    (a.out / f"results_{a.scroll}_{a.part[0]}.json").write_text(json.dumps(results, indent=1), encoding="utf8")
 
 
 if __name__ == "__main__":

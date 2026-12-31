@@ -85,8 +85,9 @@ def _patches(a):
     from . import patches
     from .volume import Volume
 
-    n = patches.cut_table(Volume(a.volume), patches.read_table(a.table), a.out, a.size, a.depth, a.limit, a.include_reserved)
-    print(f"{n} patches of {a.depth} x {a.size} x {a.size} voxels in {a.out}")
+    surfaces = patches.read_surfaces(a.surfaces) if a.surfaces else None
+    n = patches.cut_table(Volume(a.volume), patches.read_table(a.table), a.out, a.size, a.depth, a.limit, a.include_reserved, surfaces)
+    print(f"{n} patches of {a.depth} x {a.size} x {a.size} voxels in {a.out}" + ("" if a.surfaces else " (flat cuts; give --surfaces to follow the bent sheet)"))
 
 
 def main(argv=None):
@@ -132,8 +133,9 @@ def main(argv=None):
     q.add_argument("table", help="CSV with x, y, z, nx, ny, nz")
     q.add_argument("--volume", **vol)
     q.add_argument("--out", required=True)
-    q.add_argument("--size", type=int, default=256)
-    q.add_argument("--depth", type=int, default=65)
+    q.add_argument("--surfaces", help=".npz with the sheet round each mark, so that the layers follow it")
+    q.add_argument("--size", type=int, default=384)
+    q.add_argument("--depth", type=int, default=17)
     q.add_argument("--limit", type=int)
     q.add_argument("--include-reserved", action="store_true", help="also use rows in the top third reserved by the prize rules")
     q.set_defaults(run=_patches)

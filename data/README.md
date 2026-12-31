@@ -16,6 +16,18 @@ false marks. They are meant as hard negatives when training or testing ink model
 | `score` | length x contrast x evenness, as in `sheettools marks` |
 | `in_reserved_top_third` | 1 = z >= 11280, the top third of the scan as counted here. Leave these out of training; `sheettools patches` skips them unless told otherwise |
 
+`PHerc0826_back_side_surfaces.npz` holds the sheet round every mark: `surfaces[i]` belongs to line i of the table
+and is a grid of 21 x 21 points (x, y, z in voxels, 20 voxels apart, -1 where there is no sheet). It is needed because
+the sheets are bent: 120 voxels (1.1 mm) from the mark, a flat cut is off the papyrus by 16 voxels in the median
+and by 46 voxels at one mark in ten. With the surfaces every layer of a patch follows the papyrus:
+
+```
+sheettools patches data/PHerc0826_back_side_false_marks.csv --surfaces data/PHerc0826_back_side_surfaces.npz \
+    --volume $VOL_0826 --out patches
+```
+
+This writes stacks of 17 layers of 384 x 384 pixels, the input size of reader-v4, and a mask of where there is papyrus.
+
 **How it was made.** Sheets were traced automatically in 73 blocks of the scan. Both faces were read with
 [argus-v3](https://huggingface.co/ruiconte/argus-v3) and
 [reader-v4](https://huggingface.co/domenicor046/reader-v4) (both MIT). A mark needs both detectors, a height

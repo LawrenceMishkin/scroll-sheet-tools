@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "scroll-sheet-tools"
-version = "0.1.0"
+version = "0.2.0"
 description = "Small tools for traced papyrus sheets in Vesuvius Challenge scans: writing-side test, line carrier, flattening, letter-size mark finder, hard-negative patches"
 readme = "README.md"
 requires-python = ">=3.12"

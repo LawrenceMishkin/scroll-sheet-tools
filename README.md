@@ -9,7 +9,7 @@ They read the public volumes straight from the web, need no GPU, and use the `ti
 | `sheettools side` | tells which face of a sheet is the **writing side**, from the papyrus fibres, without looking at ink |
 | `sheettools flatten` | flattens a sheet so that lengths on the picture are lengths on the papyrus |
 | `sheettools marks` | finds letter-size marks of thin strokes in ink pictures, on the front and on the back as a control |
-| `sheettools patches` | cuts training patches from the scan at the positions of a table |
+| `sheettools patches` | cuts training patches from the scan at the positions of a table, layer by layer along the bent sheet |
 
 It also holds a table of **530 presumed false marks** from the back of PHerc0826 for use as hard negatives, see [`data/`](data/README.md).
 
@@ -41,7 +41,7 @@ sheettools flatten sheet.tifxyz --out flat.tifxyz
 sheettools marks flat.tifxyz --front ink_front.png --back ink_back.png --out marks.csv
 
 # hard negatives; use the PHerc0826 volume here
-sheettools patches data/PHerc0826_back_side_false_marks.csv --volume $VOL_0826 --out patches --limit 20
+sheettools patches data/PHerc0826_back_side_false_marks.csv --surfaces data/PHerc0826_back_side_surfaces.npz --volume $VOL_0826 --out patches --limit 20
 ```
 
 "Front" means the side that faces you when the sheet is shown with row 0 on top and column 0 on the left

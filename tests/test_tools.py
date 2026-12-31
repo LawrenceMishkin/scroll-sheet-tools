@@ -133,3 +133,34 @@ def test_patch_is_square_to_the_sheet():
     assert p.shape == (9, 32, 32) and p[4].min() == 200 and p[:4].max() == 0
     down, right, n = patches.frame([0.3, 0.9, 0.2])
     assert np.allclose(np.cross(down, right), n) and down[2] > 0.9
+
+
+def test_patches_follow_a_bent_sheet():
+    """A bright bent sheet stays in the middle layer all over the patch; a flat cut loses it."""
+    s = bent_sheet(21, 21, radius=700.0)
+    lo = np.floor(s.reshape(-1, 3).min(0)).astype(int) - 40
+    s = s - lo
+    x, y, z = (int(v) + 41 for v in s.reshape(-1, 3).max(0))
+    yy, xx = np.mgrid[:y, :x]
+    r = np.hypot(xx + lo[0] - 1000, yy + lo[1] - 1000)
+    vol = Volume(np.broadcast_to((200 * np.exp(-((r - 700) ** 2) / 8)).astype(np.uint8), (z, y, x)))
+    n = render.normals(render.upsample(s.astype(np.float32), 20)[0])[200, 200]
+    for sign in (1, -1):
+        stack, mask = patches.cut_along(vol, s, sign * n, 384, 17)
+        assert stack.shape == (17, 384, 384) and mask.all()
+        assert (stack.argmax(0) == 8).mean() > 0.97
+    flat = patches.cut(vol, s[10, 10], n, 384, 17)
+    assert (flat.argmax(0) == 8).mean() < 0.5
+
+
+def test_patch_shows_the_marked_face():
+    """Layer order runs out of the marked face and the picture is not mirrored."""
+    z, y, x = np.meshgrid(np.arange(21) * 20.0 + 30, [60.0], np.arange(21) * 20.0 + 30, indexing="ij")
+    s = np.stack([x, y, z], -1)[:, 0]
+    v = np.broadcast_to(np.arange(120, dtype=np.uint8)[None, :, None], (460, 120, 460)).copy()
+    v[:, :, 330:340] = 200
+    front = render.normals(render.upsample(s.astype(np.float32), 20)[0])[200, 200]
+    a, _ = patches.cut_along(Volume(v), s, front, 385, 17)
+    b, _ = patches.cut_along(Volume(v), s, -front, 385, 17)
+    assert np.array_equal(a[:, :, ::-1][::-1], b)
+    assert (a[0, 0, 0] < a[-1, 0, 0]) == (front[1] > 0)
