@@ -39,4 +39,33 @@ of 1.7 to 4.6 mm, strokes 0.4 to 1.15 mm wide and dark papyrus round it.
   writing side were therefore removed (237 of 767 were dropped by this and a similar distance rule).
 - The tracing is automatic and jumps between layers in squeezed places. A few marks may lie on the wrong face.
 - The two detectors belong to the same model family, so their agreement is not independent.
-- It has not been shown yet that training with this list improves a model.
+- Training with this list darkens the back of PHerc0826, but the model we trained reads another scroll slightly worse. See below.
+
+## Does it help to train with these marks?
+
+Partly. The plan, the test data and the pass mark were written down before any model was trained. **The pass mark was missed.**
+
+[reader-v4](https://huggingface.co/domenicor046/reader-v4) was trained further for 1500 steps (AdamW, learning rate 1e-5; per step three text patches
+of PHerc0814, labelled with the published 2.4 um ink map, and two blank patches) in three ways: with text only, with text and **random** patches from the
+back of PHerc0826, and with text and patches at the **listed marks**. The last two were done twice with different seeds.
+Tested on data none of them was trained on: another PHerc0814 sheet, PHerc0139 sheet w047, and 65 cm2 of the back of PHerc0826 between z 6500 and 8900
+(training used other heights). Each model's threshold was set so that all find the same share of the known ink.
+
+| model | back of PHerc0826 lit (should be 0) | text AUC PHerc0814 | text AUC PHerc0139 w047 | blank papyrus lit on these two text sheets |
+|---|---|---|---|---|
+| published reader-v4 | 3.3 % | 0.812 | 0.894 | 4.9 % / 4.4 % |
+| + text only | 4.4 % | 0.836 | 0.866 | 5.8 % / 4.6 % |
+| + text and random back patches (two seeds) | 1.2 % / 1.2 % | 0.837 / 0.836 | 0.866 / 0.865 | 6.1 to 6.3 % / 4.4 to 4.5 % |
+| + text and the listed marks (two seeds) | **0.7 % / 0.7 %** | 0.827 / 0.827 | 0.858 / 0.857 | 6.5 to 6.7 % / 5.1 % |
+
+- The listed marks remove 78 % of the false light on the back, 39 % more than random blank papyrus does, and every one of the 27 test pages got darker.
+- The pass mark also asked for text AUC not more than 0.01 below the published model on both sheets. On w047 it fell by 0.036. Most of that
+  (0.028) also happens with text only, so it comes mainly from training further on one scroll, but the list adds a little.
+- On the blank parts of the two other scrolls nothing was gained. The effect is shown for PHerc0826 only.
+- So: useful for testing a detector on this scroll and as a small share of a wider training mix; not proven as a general improvement.
+  The trained weights are not released.
+- The plan asked for about 120 cm2 of test pages; without overlaps only 65 cm2 were left.
+
+![published model and the model trained with the list](before_after.jpg)
+
+The two PHerc0826 rows are the pages with the most false light in the published model. The right column was also trained on PHerc0814 text.

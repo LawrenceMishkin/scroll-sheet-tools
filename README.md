@@ -13,6 +13,8 @@ They read the public volumes straight from the web, need no GPU, and use the `ti
 | `sheettools patches` | cuts training patches from the scan at the positions of a table, layer by layer along the bent sheet |
 
 It also holds a table of **530 presumed false marks** from the back of PHerc0826 for use as hard negatives, see [`data/`](data/README.md).
+Training with them cut false ink on the blank back of that scroll from 3.3 % to 0.7 % of the area, but reading on another scroll got slightly worse;
+the [full before/after test](data/README.md#does-it-help-to-train-with-these-marks) is there too.
 
 ![one line carried through the scan](examples/carried_line.png)
 
