@@ -58,7 +58,7 @@ Tested on data none of them was trained on: another PHerc0814 sheet, PHerc0139 s
 | + text and random back patches (two seeds) | 1.2 % / 1.2 % | 0.837 / 0.836 | 0.866 / 0.865 | 6.1 to 6.3 % / 4.4 to 4.5 % |
 | + text and the listed marks (two seeds) | **0.7 % / 0.7 %** | 0.827 / 0.827 | 0.858 / 0.857 | 6.5 to 6.7 % / 5.1 % |
 
-- The listed marks remove 78 % of the false light on the back, 39 % more than random blank papyrus does, and every one of the 27 test pages got darker.
+- The listed marks remove 78 % of the false light on the back. That leaves 39 % less than random blank papyrus does. Every one of the 27 test pages got darker.
 - The pass mark also asked for text AUC not more than 0.01 below the published model on both sheets. On w047 it fell by 0.036. Most of that
   (0.028) also happens with text only, so it comes mainly from training further on one scroll, but the list adds a little.
 - On the blank parts of the two other scrolls nothing was gained. The effect is shown for PHerc0826 only.
