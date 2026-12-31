@@ -10,6 +10,8 @@ the other heights. "Unchanged" is the same line simply copied to those heights.
 Writing side: in a rolled scroll the writing faces the axis, so the published geometry
 gives the right answer, and the fibre test, which never sees the axis, is compared with it.
 Every sheet is also tested turned over, because the published ones all face the same way.
+On PHerc0814 the answer comes from ink instead: on the 11 sheets in INK_ON_FRONT a detector
+reading of the front matches the published 2.4 um ink map and a reading of the back does not.
 """
 from __future__ import annotations
 
@@ -34,6 +36,8 @@ SCROLLS = {  # scan and the ending of the published meshes that belong to it
     "PHerc0841": ("20250821151531-9.366um-1.2m-113keV", "20250821151531-9.366um.tifxyz/"),
     "PHerc0009B": ("20250521125136-8.640um-1.2m-116keV", "20250521125136-8.64um.tifxyz/"),
 }
+INK_ON_FRONT = """20250925182632 20250925204843 20250925212701 20250925222237 20250926051122 20250926165636
+20250926203608 20250928235953 20250929040153 20250930083742 20251001060526""".split()  # PHerc0814
 
 
 def fetch_sheets(scroll, names, folder: Path):
@@ -126,11 +130,15 @@ def picture(vol, p, zs, k, drawn, truth, path, size=360, zoom=3):
     both.save(path)
 
 
-def check_side(vol, sheet, step, windows):
+def check_side(vol, sheet, step, windows, ink=None):
+    """ink = 1 or -1: the ink is known to be on the front or the back; None: take the face that looks to the axis."""
     ok = tifxyz.valid(sheet)
     out = []
     for w in side.test_sheet(sheet, step, vol, windows):
         if not w.clear:
+            continue
+        if ink:
+            out.append((w, w.difference * ink > 0))
             continue
         s = tifxyz.resample(sheet, step, 20.0)
         g = s[w.row : w.row + side.WINDOW, w.column : w.column + side.WINDOW]
@@ -175,7 +183,11 @@ def main():
                 picture(vol, p, zs, len(zs) - 1, drawn, truth, a.out / f"{a.scroll}_{name}_carried.png")
                 print(f"{name} carry: line at z {z0}, {time.time() - t:.0f} s with download", flush=True)
         if a.only != "carry":
-            s = check_side(vol, sheet, step, a.windows) + check_side(vol, sheet[:, ::-1], step, a.windows)
+            ink = 1 if name in INK_ON_FRONT else None
+            if a.scroll != "PHerc0139" and ink is None:
+                print(name, "writing side: no independent answer known here")
+                continue
+            s = check_side(vol, sheet, step, a.windows, ink) + check_side(vol, sheet[:, ::-1], step, a.windows, ink and -ink)
             r["side"] = [dict(**w.as_dict(), right=bool(g)) for w, g in s]
             print(f"{name} writing side: {sum(g for _, g in s)} of {len(s)} clear windows right (half of them turned over)", flush=True)
     (a.out / f"results_{a.scroll}_{a.part[0]}.json").write_text(json.dumps(results, indent=1), encoding="utf8")

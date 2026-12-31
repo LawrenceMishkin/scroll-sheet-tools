@@ -68,10 +68,16 @@ Every single result is in [`examples/line_carrier_results.csv`](examples/line_ca
 
 ![the same test on four scrolls](examples/four_scrolls.jpg)
 
-**Writing side.** On PHerc0139 the fibre test was right in all 75 clear windows on 30 sheets (7 more windows were unclear and left out), and in
-all 30 windows of the same sheets turned over, where the answer has to change. Its cut-offs had been set earlier on patches of 10 of
-these sheets; on the 20 sheets it had never seen it was right in 47 of 47 and 20 of 20 windows. "Right" means it agrees with the
-geometry: in a roll the writing faces the axis.
+**Writing side.** The test looks only at fibres, so ink and geometry can serve as independent answers. Windows it calls unclear are left out.
+
+| scroll | the right answer comes from | clear windows right | sheets right |
+|---|---|---|---|
+| PHerc0139 | geometry: in a roll the writing faces the axis | 75 of 75 (7 unclear) | 30 of 30 |
+| PHerc0139, sheets turned over | the answer has to change | 30 of 30 | |
+| PHerc0814 | ink: the face whose reading matches the published 2.4 um ink map | 55 of 55 (11 unclear) | 11 of 11 |
+
+The cut-offs had been set earlier on patches of 10 of the PHerc0139 sheets. On the other 20 sheets it was right in 47 of 47 windows,
+and in 20 of 20 turned over. Nothing was changed for PHerc0814.
 
 Run the same checks yourself (they download scan data):
 
