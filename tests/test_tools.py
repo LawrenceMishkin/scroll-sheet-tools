@@ -1,11 +1,11 @@
-"""Offline tests on made-up data: no download, about 20 seconds."""
+"""Offline tests on made-up data: no download, about 40 seconds."""
 import json
 
 import numpy as np
 import pytest
 import scipy.ndimage as nd
 
-from sheettools import carry, flatten, marks, patches, render, side, tifxyz
+from sheettools import carry, cli, flatten, marks, patches, render, side, slide, tifxyz
 from sheettools.volume import Volume
 
 
@@ -43,24 +43,73 @@ def test_local_zarr(tmp_path):
     assert np.array_equal(Volume(tmp_path / "v.zarr").box((3, 4, 5), (15, 16, 17)), a[3:15, 4:16, 5:17])
 
 
-def test_download_is_tried_again_after_a_dropped_connection(monkeypatch):
-    import http.client
-    import io
-    import ssl
+@pytest.fixture
+def server(tmp_path):
+    """A web server on this computer that answers byte ranges, like the open-data bucket does."""
+    import http.server
+    import threading
 
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        asked: list = []
+        drop = 0  # that many answers are broken off half way
+
+        def do_GET(self):
+            self.asked.append(self.path)
+            f = tmp_path / self.path.lstrip("/")
+            body, status = (f.read_bytes(), 200) if f.is_file() else (b"", 404)
+            if "Range" in self.headers and status == 200:
+                a, b = self.headers["Range"].removeprefix("bytes=").rsplit("-", 1)
+                body, status = body[int(a) : int(b) + 1] if a else body[-int(b) :], 206
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if Handler.drop and body:
+                Handler.drop -= 1
+                self.wfile.write(body[: len(body) // 2])
+                self.close_connection = True
+                return
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    Handler.asked = []
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{web.server_port}", Handler
+    web.shutdown()
+    web.server_close()
+
+
+def test_download_is_tried_again_after_a_dropped_connection(server, tmp_path, monkeypatch):
     from sheettools import volume
 
-    answers = [ssl.SSLWantReadError("dropped"), http.client.IncompleteRead(b"x"), io.BytesIO(b"whole")]
-
-    def urlopen(*_, **__):
-        a = answers.pop(0)
-        if isinstance(a, Exception):
-            raise a
-        return a
-
-    monkeypatch.setattr(volume.urllib.request, "urlopen", urlopen)
+    url, handler = server
     monkeypatch.setattr(volume.time, "sleep", lambda _: None)
-    assert volume.fetch("https://example.org/a") == b"whole"
+    (tmp_path / "a").write_bytes(b"0123456789")
+    handler.drop = 2
+    assert volume.fetch(url + "/a") == b"0123456789" and len(handler.asked) == 3
+    assert volume.fetch(url + "/a", (2, 4)) == b"234" and volume.fetch(url + "/a", (-3, 0)) == b"789"
+    assert volume.fetch(url + "/missing") is None
+
+
+def test_remote_scan_is_read_in_pieces_and_kept(server, tmp_path):
+    import zarr
+    from vc_delta3d.zarr3 import Delta3DCodec
+
+    url, handler = server
+    a = nd.gaussian_filter(np.random.default_rng(0).normal(120, 300, (64, 128, 128)), 3).clip(0, 255).astype(np.uint8)
+    a[:, :64, :64] = 0  # an empty part, not stored
+    zarr.create_array(str(tmp_path / "v.zarr" / "0"), shape=a.shape, dtype="uint8", shards=(64, 64, 64), chunks=(32, 32, 32),
+                      serializer=zarr.codecs.BytesCodec(), compressors=Delta3DCodec(), fill_value=0)[:] = a
+    stored = zarr.open_array(str(tmp_path / "v.zarr" / "0"), mode="r")[:]
+    v = Volume(url + "/v.zarr")
+    lo, hi = (5, 40, 50), (60, 120, 128)
+    want = stored[5:60, 40:120, 50:128]
+    assert np.array_equal(v.box(lo, hi), want) and np.abs(want.astype(int) - a[5:60, 40:120, 50:128]).max() < 30
+    n = len(handler.asked)
+    assert np.array_equal(v.box(lo, hi), want) and len(handler.asked) == n  # nothing downloaded twice
 
 
 def test_front_faces_the_viewer():
@@ -164,3 +213,43 @@ def test_patch_shows_the_marked_face():
     b, _ = patches.cut_along(Volume(v), s, -front, 385, 17)
     assert np.array_equal(a[:, :, ::-1][::-1], b)
     assert (a[0, 0, 0] < a[-1, 0, 0]) == (front[1] > 0)
+
+
+@pytest.fixture(scope="module")
+def layered():
+    """A stack of bent papyrus-like layers, 18 voxels apart, and a sheet that starts on one and slides over two of them."""
+    rng = np.random.default_rng(3)
+    z, y, x = np.mgrid[:300, :420, :1000].astype(np.float32)
+    r = np.hypot(x - 500, y + 1200)
+    vol = 110 + 60 * np.cos(2 * np.pi * (r - 1400) / 18) + nd.gaussian_filter(rng.normal(0, 60, r.shape).astype(np.float32), 1)
+    a = np.linspace(-450, 450, 46) / 1400
+    good = np.stack([np.broadcast_to(v, (14, 46)) for v in (500 + 1400 * np.sin(a), -1200 + 1400 * np.cos(a))] + [np.broadcast_to(20 + 20.0 * np.arange(14)[:, None], (14, 46))], -1)
+    n = render.normals(good, 0)
+    return Volume(vol.clip(0, 255).astype(np.uint8)), good, good + np.linspace(0, 36, 46)[None, :, None] * n, n
+
+
+def test_slide_is_quiet_on_a_good_sheet_and_finds_a_slide(layered):
+    vol, good, slid, _ = layered
+    trusted = np.zeros((14, 46), bool)
+    trusted[:, :10] = True
+    trusted = slide.block_mask(trusted, 20.0)
+    assert np.nanmax(np.abs(slide.away(slide.measure(good, 20.0, vol), trusted))) < 3
+    h = slide.away(slide.measure(slid, 20.0, vol), trusted)
+    assert np.nanmedian(h[:, -1]) < -15
+
+
+def test_follow_puts_the_sheet_back(layered):
+    vol, good, slid, n = layered
+    first = np.zeros((14, 46), bool)
+    first[:, :8] = True
+    fixed, _, left = slide.follow(slid, 20.0, vol, slide.block_mask(first, 20.0))
+    off = np.abs(((fixed - good) * n).sum(-1))
+    assert np.median(off[:, -8:]) < 8 and np.nanmax(np.abs(left)) < 4
+
+
+def test_slide_command(layered, tmp_path, capsys):
+    vol, good, slid, _ = layered
+    np.save(tmp_path / "scan.npy", vol.a)
+    tifxyz.write(tmp_path / "s.tifxyz", slid)
+    cli.main(["slide", str(tmp_path / "s.tifxyz"), "--volume", str(tmp_path / "scan.npy"), "--trusted", "0", "14", "0", "8", "--rounds", "1", "--out", str(tmp_path / "f.tifxyz")])
+    assert "of the blocks are more than 12 voxels off" in capsys.readouterr().out and (tmp_path / "f.tifxyz" / "x.tif").exists()

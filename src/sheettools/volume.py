@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import http.client
 import json
+import threading
 import time
-import urllib.error
-import urllib.request
+import urllib.parse
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -18,29 +19,62 @@ import numpy as np
 AGENT = {"User-Agent": "scroll-sheet-tools"}
 
 
+_open = threading.local()  # one kept-open connection per thread and server
+
+
+def _get(url: str, head: dict) -> tuple[int, bytes]:
+    u = urllib.parse.urlsplit(url)
+    links = _open.__dict__.setdefault("links", {})
+    link = links.pop((u.scheme, u.netloc), None)
+    if link is None:
+        link = (http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection)(u.netloc, timeout=60)
+    try:
+        link.request("GET", u.path + ("?" + u.query if u.query else ""), headers=head)
+        r = link.getresponse()
+        body = r.read()
+    except BaseException:
+        link.close()
+        raise
+    if not r.will_close:
+        links[u.scheme, u.netloc] = link
+    if r.status in (301, 302, 303, 307, 308) and r.getheader("Location"):
+        return _get(urllib.parse.urljoin(url, r.getheader("Location")), head)
+    return r.status, body
+
+
 def fetch(url: str, span: tuple[int, int] | None = None, tries: int = 6) -> bytes | None:
     """GET, optionally a byte range. None if the object does not exist (an empty part of the scan)."""
     head = dict(AGENT)
     if span:
         head["Range"] = f"bytes={span[0]}-{span[1]}" if span[0] >= 0 else f"bytes={span[0]}"
+    err: object = None
     for k in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=head), timeout=60) as r:
-                return r.read()
-        except urllib.error.HTTPError as e:
-            if e.code in (403, 404):
+            status, body = _get(url, head)
+            if status in (200, 206):
+                return body
+            if status in (403, 404):
                 return None
-            err: Exception = e
+            err = f"status {status}"
         except (OSError, http.client.HTTPException) as e:  # dropped or half-finished download
             err = e
-        time.sleep(1.5 * (k + 1))
+        time.sleep(1.5 * k)
     raise OSError(f"could not read {url}: {err}")
 
 
 class _RemoteSharded:
-    """Zarr v3 array on a web server, one byte-range request per inner chunk (no whole-shard downloads)."""
+    """Zarr v3 array on a web server, one byte-range request per inner chunk (no whole-shard downloads).
+
+    Chunks are kept in memory as they came (compressed), the last 400 MB of them.
+    """
+
+    KEEP = 400e6
 
     def __init__(self, url: str, threads: int):
+        self._kept: OrderedDict = OrderedDict()
+        self._size = 0
+        self._lock = threading.Lock()
+        self._pool = ThreadPoolExecutor(threads)
         self.url = url.rstrip("/")
         raw = fetch(self.url + "/zarr.json")
         if raw is None:
@@ -78,7 +112,11 @@ class _RemoteSharded:
             self._index[k] = None if raw is None else np.frombuffer(raw[:-4], "<u8").reshape(*self.per, 2)
         return self._index[k]
 
-    def chunk(self, c):
+    def _raw(self, c):
+        with self._lock:
+            if c in self._kept:
+                self._kept.move_to_end(c)
+                return self._kept[c]
         k = tuple(a // b for a, b in zip(c, self.per))
         index = self._shard(k)
         if index is None:
@@ -86,7 +124,18 @@ class _RemoteSharded:
         start, size = (int(v) for v in index[tuple(a % b for a, b in zip(c, self.per))])
         if start == 2**64 - 1:
             return None
-        return self._probe(fetch(f"{self.url}/{self.key(k)}", (start, start + size - 1)))
+        raw = fetch(f"{self.url}/{self.key(k)}", (start, start + size - 1))
+        with self._lock:
+            if raw is not None and c not in self._kept:
+                self._kept[c] = raw
+                self._size += len(raw)
+                while self._size > self.KEEP:
+                    self._size -= len(self._kept.popitem(last=False)[1])
+        return raw
+
+    def chunk(self, c):
+        raw = self._raw(c)
+        return None if raw is None else self._probe(raw)
 
     def __getitem__(self, box):
         lo = np.array([s.start for s in box])
@@ -103,11 +152,8 @@ class _RemoteSharded:
             p, e = np.maximum(a, lo), np.minimum(a + self.inner, hi)
             out[tuple(slice(*v) for v in zip(p - lo, e - lo))] = q[tuple(slice(*v) for v in zip(p - a, e - a))]
 
-        with ThreadPoolExecutor(self.threads) as pool:
-            for k in {tuple(a // b for a, b in zip(c, self.per)) for c in cells}:
-                pool.submit(self._shard, k)
-        with ThreadPoolExecutor(self.threads) as pool:
-            list(pool.map(put, cells))
+        list(self._pool.map(self._shard, {tuple(a // b for a, b in zip(c, self.per)) for c in cells}))
+        list(self._pool.map(put, cells))
         return out
 
 

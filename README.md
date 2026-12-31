@@ -7,6 +7,7 @@ They read the public volumes straight from the web, need no GPU, and use the `ti
 |---|---|
 | `sheettools carry` | you draw **one** line along a sheet on one level slice; it follows that sheet up and down and writes a `tifxyz` |
 | `sheettools side` | tells which face of a sheet is the **writing side**, from the papyrus fibres, without looking at ink |
+| `sheettools slide` | tells whether a traced sheet **slides from one papyrus layer to the next**, how far, and moves it back |
 | `sheettools flatten` | flattens a sheet so that lengths on the picture are lengths on the papyrus |
 | `sheettools marks` | finds letter-size marks of thin strokes in ink pictures, on the front and on the back as a control |
 | `sheettools patches` | cuts training patches from the scan at the positions of a table, layer by layer along the bent sheet |
@@ -35,6 +36,7 @@ VOL=https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/PHerc0139/vo
 # line.csv: x,y in voxels, points in order along the sheet, drawn at z = 5138
 sheettools carry line.csv --volume $VOL --z 5138 --up 200 --down 200 --out sheet.tifxyz
 sheettools side sheet.tifxyz --volume $VOL
+sheettools slide sheet.tifxyz --volume $VOL --trusted 0 43 0 10 --out fixed.tifxyz   # rows 0-43, columns 0-10 are known to be right
 sheettools flatten sheet.tifxyz --out flat.tifxyz
 
 # ink pictures of the sheet from any detector, 0 = no ink, 255 = sure ink
@@ -108,7 +110,7 @@ pip install ".[test]"
 pytest
 ```
 
-They run offline on made-up data in about 20 seconds.
+They run offline on made-up data in about 40 seconds.
 
 ## Licence and credits
 

@@ -1,4 +1,4 @@
-"""Command line: sheettools side | carry | flatten | marks | patches"""
+"""Command line: sheettools side | carry | slide | flatten | marks | patches"""
 from __future__ import annotations
 
 import argparse
@@ -35,6 +35,33 @@ def _carry(a):
     sheet = carry.as_sheet(zs, p, q, a.min_quality)
     tifxyz.write(a.out, sheet, 20.0)
     print(f"{a.out}: heights {zs[0]} to {zs[-1]}, {tifxyz.valid(sheet).sum()} nodes; match quality at top / bottom {np.median(q[0]):.2f} / {np.median(q[-1]):.2f}")
+
+
+def _slide(a):
+    from . import slide
+    from .volume import Volume
+
+    sheet, step = tifxyz.read(a.sheet)
+    vol = Volume(a.volume)
+    trusted = None
+    if a.trusted:
+        nodes = np.zeros(sheet.shape[:2], bool)
+        r0, r1, c0, c1 = a.trusted
+        nodes[r0:r1, c0:c1] = True
+        if not nodes.any():
+            sys.exit(f"--trusted is outside the sheet, which has {sheet.shape[0]} rows and {sheet.shape[1]} columns")
+        trusted = slide.block_mask(nodes, step)
+    if a.out:
+        fixed, h, left = slide.follow(sheet, step, vol, trusted, a.rounds)
+        tifxyz.write(a.out, fixed, step)
+    else:
+        h = slide.away(slide.measure(sheet, step, vol), trusted)
+    print("height of the papyrus layers over the sheet, in voxels along the front normal; one number per 200 x 200 voxels, 0 = trusted place")
+    for row in h:
+        print(" ".join("   ." if np.isnan(v) else f"{v:4.0f}" for v in row))
+    print(f"{a.sheet}: the layers move away by up to {np.nanmax(np.abs(h)):.0f} voxels; {100 * np.mean(np.abs(h[np.isfinite(h)]) > a.limit):.0f} % of the blocks are more than {a.limit:.0f} voxels off")
+    if a.out:
+        print(f"{a.out}: moved back onto the layer, up to {np.nanmax(np.abs(left)):.0f} voxels left")
 
 
 def _flatten(a):
@@ -113,6 +140,15 @@ def main(argv=None):
     q.add_argument("--min-quality", type=float, default=0.0, help="leave out nodes whose match is worse than this (0 to 1)")
     q.add_argument("--out", required=True, help="tifxyz folder to write")
     q.set_defaults(run=_carry)
+
+    q = s.add_parser("slide", help="does the sheet slide from one papyrus layer to the next? can also put it back")
+    q.add_argument("sheet")
+    q.add_argument("--volume", **vol)
+    q.add_argument("--trusted", type=int, nargs=4, metavar=("ROW0", "ROW1", "COL0", "COL1"), help="nodes known to lie on the right layer (default: a block near the middle)")
+    q.add_argument("--limit", type=float, default=12, help="voxels; a papyrus layer is about 15 to 20 voxels thick at 9 um")
+    q.add_argument("--rounds", type=int, default=3)
+    q.add_argument("--out", help="tifxyz folder for the sheet moved back onto its layer")
+    q.set_defaults(run=_slide)
 
     q = s.add_parser("flatten", help="flatten a sheet to true lengths")
     q.add_argument("sheet")
